@@ -1,0 +1,280 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidParentFolderId(id) {
+      return id is string && (id == '' || isValidId(id));
+    }
+
+    function ownsFolderRef(folderId) {
+      return folderId == '' || (
+        exists(/databases/$(database)/documents/folders/$(folderId)) &&
+        get(/databases/$(database)/documents/folders/$(folderId)).data.ownerId == request.auth.uid
+      );
+    }
+
+    function isValidIconKey(iconKey) {
+      return iconKey in [
+        'folder', 'desktop', 'documents', 'downloads', 'music',
+        'pictures', 'videos', 'public', 'templates', 'database', 'code', 'archive'
+      ];
+    }
+
+    function isValidActivityAction(action) {
+      return action in [
+        'upload', 'create_folder', 'rename', 'move',
+        'star', 'unstar', 'trash', 'restore', 'delete', 'sync'
+      ];
+    }
+
+    // Entity validation blueprints
+    function isValidUserProfile(data, userId) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.rootDriveFolderId is string && data.rootDriveFolderId.size() <= 200
+        && data.defaultFoldersSeeded is bool
+        && data.theme in ['light', 'dark']
+        && data.viewMode in ['grid', 'list', 'compact']
+        && data.iconSize is number && data.iconSize >= 1 && data.iconSize <= 5
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFolder(data) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.description is string && data.description.size() <= 300
+        && isValidParentFolderId(data.parentId)
+        && isValidIconKey(data.iconKey)
+        && data.driveFolderId is string && data.driveFolderId.size() <= 200
+        && data.isSystem is bool
+        && data.isStarred is bool
+        && data.isTrashed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFile(data) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.description is string && data.description.size() <= 300
+        && isValidParentFolderId(data.folderId)
+        && data.mimeType is string && data.mimeType.size() <= 150
+        && data.extension is string && data.extension.size() <= 24
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 1099511627776
+        && data.driveFileId is string && data.driveFileId.size() <= 200
+        && data.driveWebViewLink is string && data.driveWebViewLink.size() <= 500
+        && data.driveThumbnailLink is string && data.driveThumbnailLink.size() <= 500
+        && data.isStarred is bool
+        && data.isTrashed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.lastOpenedAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidActivityAction(data.action)
+        && data.targetType in ['file', 'folder', 'system']
+        && data.targetId is string && data.targetId.size() <= 128
+        && data.targetName is string && data.targetName.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    // User profile & preferences (strictly private to owner)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().keys().hasAll([
+          'ownerId', 'displayName', 'photoURL', 'rootDriveFolderId',
+          'defaultFoldersSeeded', 'theme', 'viewMode', 'iconSize',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'displayName', 'photoURL', 'rootDriveFolderId',
+          'defaultFoldersSeeded', 'theme', 'viewMode', 'iconSize',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isOwner(existing().ownerId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update display preferences
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'viewMode', 'iconSize', 'updatedAt']) ||
+          // Action: Link root Drive folder or record default folder initialization
+          incoming().diff(existing()).affectedKeys().hasOnly(['rootDriveFolderId', 'defaultFoldersSeeded', 'displayName', 'photoURL', 'updatedAt']) ||
+          // Action: Update root Drive folder only
+          incoming().diff(existing()).affectedKeys().hasOnly(['rootDriveFolderId', 'updatedAt']) ||
+          // Action: Mark default folders seeded
+          incoming().diff(existing()).affectedKeys().hasOnly(['defaultFoldersSeeded', 'updatedAt'])
+        );
+
+      allow delete: if false;
+    }
+
+    // Folders collection
+    match /folders/{folderId} {
+      allow get: if isSignedIn() && isValidId(folderId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerified()
+        && isValidId(folderId)
+        && incoming().keys().hasAll([
+          'ownerId', 'name', 'description', 'parentId', 'iconKey',
+          'driveFolderId', 'isSystem', 'isStarred', 'isTrashed',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'name', 'description', 'parentId', 'iconKey',
+          'driveFolderId', 'isSystem', 'isStarred', 'isTrashed',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidFolder(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().isTrashed == false
+        && ownsFolderRef(incoming().parentId);
+
+      allow update: if isVerified()
+        && isValidId(folderId)
+        && isOwner(existing().ownerId)
+        && isValidFolder(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Rename or edit details
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'iconKey', 'updatedAt']) ||
+          // Action: Move folder
+          (incoming().diff(existing()).affectedKeys().hasOnly(['parentId', 'updatedAt']) && ownsFolderRef(incoming().parentId)) ||
+          // Action: Toggle star
+          incoming().diff(existing()).affectedKeys().hasOnly(['isStarred', 'updatedAt']) ||
+          // Action: Trash / Restore
+          incoming().diff(existing()).affectedKeys().hasOnly(['isTrashed', 'updatedAt']) ||
+          // Action: Link Google Drive folder ID
+          incoming().diff(existing()).affectedKeys().hasOnly(['driveFolderId', 'updatedAt'])
+        );
+
+      allow delete: if isVerified() && isValidId(folderId) && isOwner(existing().ownerId);
+    }
+
+    // Files collection
+    match /files/{fileId} {
+      allow get: if isSignedIn() && isValidId(fileId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerified()
+        && isValidId(fileId)
+        && incoming().keys().hasAll([
+          'ownerId', 'name', 'description', 'folderId', 'mimeType',
+          'extension', 'sizeBytes', 'driveFileId', 'driveWebViewLink',
+          'driveThumbnailLink', 'isStarred', 'isTrashed',
+          'createdAt', 'updatedAt', 'lastOpenedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'name', 'description', 'folderId', 'mimeType',
+          'extension', 'sizeBytes', 'driveFileId', 'driveWebViewLink',
+          'driveThumbnailLink', 'isStarred', 'isTrashed',
+          'createdAt', 'updatedAt', 'lastOpenedAt'
+        ])
+        && isValidFile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastOpenedAt == request.time
+        && incoming().isTrashed == false
+        && ownsFolderRef(incoming().folderId);
+
+      allow update: if isVerified()
+        && isValidId(fileId)
+        && isOwner(existing().ownerId)
+        && isValidFile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Rename or edit description
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'extension', 'updatedAt']) ||
+          // Action: Move to folder
+          (incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'updatedAt']) && ownsFolderRef(incoming().folderId)) ||
+          // Action: Toggle star
+          incoming().diff(existing()).affectedKeys().hasOnly(['isStarred', 'updatedAt']) ||
+          // Action: Trash / Restore
+          incoming().diff(existing()).affectedKeys().hasOnly(['isTrashed', 'updatedAt']) ||
+          // Action: Record open timestamp
+          (incoming().diff(existing()).affectedKeys().hasOnly(['lastOpenedAt', 'updatedAt']) && incoming().lastOpenedAt == request.time) ||
+          // Action: Sync Drive metadata
+          incoming().diff(existing()).affectedKeys().hasOnly(['driveFileId', 'driveWebViewLink', 'driveThumbnailLink', 'sizeBytes', 'mimeType', 'updatedAt'])
+        );
+
+      allow delete: if isVerified() && isValidId(fileId) && isOwner(existing().ownerId);
+    }
+
+    // Activity history (append-only)
+    match /activity/{activityId} {
+      allow get: if isSignedIn() && isValidId(activityId) && isOwner(existing().ownerId);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerified()
+        && isValidId(activityId)
+        && incoming().keys().hasAll([
+          'ownerId', 'action', 'targetType', 'targetId', 'targetName', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'action', 'targetType', 'targetId', 'targetName', 'createdAt'
+        ])
+        && isValidActivity(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(activityId) && isOwner(existing().ownerId);
+    }
+  }
+}

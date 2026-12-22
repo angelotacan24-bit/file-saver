@@ -1,0 +1,220 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User workspace preferences and root Google Drive folder link.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "rootDriveFolderId": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "defaultFoldersSeeded": {
+          "type": "boolean"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"]
+        },
+        "viewMode": {
+          "type": "string",
+          "enum": ["grid", "list", "compact"]
+        },
+        "iconSize": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "displayName", "defaultFoldersSeeded", "theme", "viewMode", "iconSize", "createdAt", "updatedAt"]
+    },
+    "FolderItem": {
+      "title": "FolderItem",
+      "description": "Folder record mirrored to Google Drive.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "parentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "iconKey": {
+          "type": "string",
+          "enum": ["folder", "desktop", "documents", "downloads", "music", "pictures", "videos", "public", "templates", "database", "code", "archive"]
+        },
+        "driveFolderId": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "isSystem": {
+          "type": "boolean"
+        },
+        "isStarred": {
+          "type": "boolean"
+        },
+        "isTrashed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "description", "parentId", "iconKey", "driveFolderId", "isSystem", "isStarred", "isTrashed", "createdAt", "updatedAt"]
+    },
+    "FileItem": {
+      "title": "FileItem",
+      "description": "Uploaded file metadata pointing to a real Google Drive file.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "folderId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "extension": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "driveFileId": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "driveWebViewLink": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "driveThumbnailLink": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "isStarred": {
+          "type": "boolean"
+        },
+        "isTrashed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastOpenedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "description", "folderId", "mimeType", "extension", "sizeBytes", "driveFileId", "driveWebViewLink", "driveThumbnailLink", "isStarred", "isTrashed", "createdAt", "updatedAt", "lastOpenedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Recent user file and folder actions.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["upload", "create_folder", "rename", "move", "star", "unstar", "trash", "restore", "delete", "sync"]
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["file", "folder", "system"]
+        },
+        "targetId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "targetName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "action", "targetType", "targetId", "targetName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user workspace preferences and root Google Drive folder ID."
+    },
+    "/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/FolderItem" },
+      "description": "User-owned folders synchronized with Google Drive."
+    },
+    "/files/{fileId}": {
+      "schema": { "$ref": "#/entities/FileItem" },
+      "description": "User-owned file metadata referencing Google Drive files."
+    },
+    "/activity/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Recent user actions within the Folder Manager."
+    }
+  }
+}

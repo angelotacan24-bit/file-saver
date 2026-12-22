@@ -1,0 +1,6 @@
+{
+  "name": "Files Saver",
+  "description": "Minimalist offline-first folder and file manager with built-in previews, Google Drive sync, and local backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
